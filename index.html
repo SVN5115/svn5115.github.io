@@ -2617,6 +2617,13 @@ body.calendar-focused .yc-inline-event-row.is-open:has(.mode-quick) .yc-inline-e
 body.calendar-focused .yc-inline-event-row.is-open:has(.mode-full) .yc-inline-edit-trigger{background:#e5efff;color:#2d71bf}
 @media(max-width:760px){body.calendar-focused .yc-inline-calendar-editor.mode-quick{padding:11px 10px 10px}}
 </style>
+<style id="ycalender-v115-image-cleanup-log">
+/* Red, read-only audit entry immediately below the preserved schedule note. */
+.yc-image-cleanup-logs{display:flex;flex-direction:column;gap:3px;margin-top:8px}
+.yc-image-cleanup-log{display:block;color:#cb263b!important;font-size:12px;font-weight:750;line-height:1.6;overflow-wrap:anywhere;white-space:normal}
+.yc-inline-calendar-editor .yc-image-cleanup-logs{margin-top:-3px;margin-bottom:5px}
+.event-detail-note .yc-image-cleanup-logs{margin-top:8px}
+</style>
 <style id="ycalender-v110-view-only">
 /* v110: schedule title reveals saved content only; pencil enables all editing controls. */
 body.calendar-focused .yc-inline-readonly{display:flex;flex-direction:column;gap:7px;padding:12px 14px 14px;background:#fff;min-width:0;color:#253e60}
@@ -2629,6 +2636,22 @@ body.calendar-focused .yc-inline-view-image{width:58px;height:58px;border:1px so
 body.calendar-focused .yc-inline-view-image img{width:100%;height:100%;object-fit:cover}
 body.calendar-focused .yc-inline-event-row.is-open:has(.yc-inline-readonly) .yc-inline-edit-trigger{background:#f2f6fb;color:#7192bd;border-color:transparent}
 @media(max-width:760px){body.calendar-focused .yc-inline-readonly{padding:11px 10px 12px}}
+
+/* v114: 예산 상세 화면 전용 맨 위로 이동 버튼 */
+.yc-budget-scroll-top{
+  position:fixed;right:26px;bottom:26px;z-index:35;
+  width:46px;height:46px;display:grid;place-items:center;
+  border:1px solid #dce5f0;border-radius:50%;background:#fff;
+  color:#67788e;box-shadow:0 4px 14px rgba(27,54,89,.13);
+  opacity:0;visibility:hidden;pointer-events:none;transform:translateY(10px);
+  transition:opacity .2s ease,transform .2s ease,visibility .2s ease,background .15s ease;
+}
+.yc-budget-scroll-top.is-visible{opacity:1;visibility:visible;pointer-events:auto;transform:translateY(0)}
+.yc-budget-scroll-top:hover{background:#f1f6fe;color:#2b70c3;border-color:#bcd3ee}
+.yc-budget-scroll-top svg{width:21px;height:21px;display:block}
+@media(max-width:760px){.yc-budget-scroll-top{right:16px;bottom:20px;width:43px;height:43px}}
+@media print{.yc-budget-scroll-top{display:none!important}}
+@media(prefers-reduced-motion:reduce){.yc-budget-scroll-top{transition:none}}
 </style>
 </head>
 <body class="calendar-focused">
@@ -2751,7 +2774,7 @@ body.calendar-focused .yc-inline-event-row.is-open:has(.yc-inline-readonly) .yc-
       <div class="modal-body">
         <input id="eventId" type="hidden" />
         <label class="field"><span>일정 제목 <em>*</em></span><input id="eventTitle" placeholder="예: 연가, 출장, 교육 참석" required maxlength="100" /></label>
-        <label class="field"><span>메모 (선택)</span><textarea id="eventNote" rows="5" maxlength="3000" placeholder="세부 내용을 입력하세요... (이미지는 Ctrl+V로 붙여넣기)"></textarea></label>
+        <label class="field"><span>메모 (선택)</span><textarea id="eventNote" rows="5" maxlength="3000" placeholder="세부 내용을 입력하세요... (이미지는 Ctrl+V로 붙여넣기)"></textarea></label><div id="eventNoteCleanupLogs"></div>
         <div class="event-image-tools"><label class="event-image-pick">📷 이미지 첨부<input id="eventImageFiles" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden /></label><span>저장 시 자동 고화질 압축 · 캡처 후 메모 칸에서 Ctrl+V</span></div>
         <div id="eventImageList" class="event-image-list" aria-label="일정 첨부 이미지"></div>
         <div class="field-row"><label class="field"><span>시작일 <em>*</em></span><input id="eventStart" type="date" required /></label><label class="field"><span>종료일 <em>*</em></span><input id="eventEnd" type="date" required /></label></div>
@@ -2995,20 +3018,38 @@ let personQuery = '';
 let profile = getStored(PROFILE_KEY, {name:'',team:''});
 let events = loadEvents();
 let toastTimer;
-// v113: checking an 일정 task starts a calendar-DATE-based three-day countdown.
-// Example: check a November 15 event on November 18 -> remove from November 21, 00:00 KST.
-// The deadline is stored in the existing event record; no SQL schema change.
-// Use Korea Standard Time rather than each device's clock timezone for consistency.
+// v115: the date-based completion timer clears ONLY attached images.
+// The schedule title, note, completed days and event ID always survive.
+// Image metadata is detached first; Storage files are then removed, and a
+// durable red audit line is recorded only after removal succeeds. A pending
+// cleanup is resumable on another visit/device if the browser closes midway.
 function ycCalendarAutoDeleteDeadline(nowMs=Date.now()){
   const KST_OFFSET_MS=9*60*60*1000;
   const kstDate=new Date(nowMs+KST_OFFSET_MS);
   const kstMidnightUtc=Date.UTC(kstDate.getUTCFullYear(),kstDate.getUTCMonth(),kstDate.getUTCDate());
   return new Date(kstMidnightUtc+3*24*60*60*1000-KST_OFFSET_MS).toISOString();
 }
-let ycCalendarAutoDeleteTimer = 0;
-let ycCalendarAutoDeleteBusy = false;
+function ycKstDateStamp(nowMs=Date.now()){
+  const d=new Date(nowMs+9*60*60*1000);
+  return `${d.getUTCFullYear()}.${String(d.getUTCMonth()+1).padStart(2,'0')}.${String(d.getUTCDate()).padStart(2,'0')}`;
+}
+function ycImageCleanupLogItems(item){
+  return (Array.isArray(item?.imageDeletionLogs)?item.imageDeletionLogs:[])
+    .filter(log=>log&&/^\d{4}\.\d{2}\.\d{2}$/.test(log.date||'')&&Number.isInteger(log.count)&&log.count>0);
+}
+function ycImageCleanupLogsHtml(item){
+  const logs=ycImageCleanupLogItems(item);
+  return logs.length?`<div class="yc-image-cleanup-logs" aria-label="이미지 삭제 기록">${logs.map(log=>`<span class="yc-image-cleanup-log">${escapeHtml(log.date)}자로 이미지 ${String(log.count).padStart(2,'0')}장 삭제됨</span>`).join('')}</div>`:'';
+}
+function ycPendingImageCleanup(item){
+  const value=item?.autoImageCleanupPending;
+  return value&&typeof value.id==='string'&&Array.isArray(value.attachments)?value:null;
+}
+let ycCalendarAutoDeleteTimer=0;
+let ycCalendarAutoDeleteBusy=false;
 function ycCalendarAutoDeleteAt(item){
-  if(!Array.isArray(item?.completedDates)||!item.completedDates.length ||
+  if(ycPendingImageCleanup(item))return 0; // Finish interrupted cleanup on next visit.
+  if(!Array.isArray(item?.completedDates)||!item.completedDates.length||
       typeof item.autoDeleteAt!=='string')return NaN;
   const t=Date.parse(item.autoDeleteAt);
   return Number.isFinite(t)?t:NaN;
@@ -3017,13 +3058,40 @@ function ycScheduleCalendarAutoDelete(retryAfterMs){
   clearTimeout(ycCalendarAutoDeleteTimer);
   ycCalendarAutoDeleteTimer=0;
   if(ycCalendarAutoDeleteBusy)return;
-  // Never purge an unauthenticated cloud user's saved local backup.
   if(window.JariCloud?.isConfigured?.()&&!window.JariCloud?.isOnline?.())return;
   let soonest=Infinity;
   for(const item of events){const at=ycCalendarAutoDeleteAt(item);if(Number.isFinite(at))soonest=Math.min(soonest,at);}
   if(!Number.isFinite(soonest))return;
   const delay=retryAfterMs==null?Math.max(0,soonest-Date.now()+100):Math.max(1000,retryAfterMs);
   ycCalendarAutoDeleteTimer=setTimeout(()=>{void ycRemoveExpiredCalendarEvents();},Math.min(2147483647,delay));
+}
+function ycSetCleanedCalendarRecord(id,record){
+  const index=events.findIndex(item=>item.id===id);
+  if(index<0)return false;
+  if(record===null){
+    events.splice(index,1); // Explicitly deleted on another device, not by expiry.
+  }else if(validEvent(record))events.splice(index,1,record);
+  else return false; // Never discard a schedule for malformed server data.
+  if(ycInlineEventDraft?.id===id)ycCloseInlineEvent(false); // Drop stale image edits.
+  return true;
+}
+function ycLocalStageImageCleanup(item){
+  const next={...item,attachments:[],updatedAt:new Date().toISOString()};
+  delete next.autoDeleteAt;
+  if((item.attachments||[]).length){
+    next.autoImageCleanupPending={id:makeId(),attachments:[...item.attachments]};
+  }
+  return next;
+}
+function ycLocalFinishImageCleanup(item,pending){
+  const next={...item,updatedAt:new Date().toISOString()};
+  delete next.autoImageCleanupPending;
+  if(pending.attachments.length){
+    next.imageDeletionLogs=[...ycImageCleanupLogItems(item),{
+      id:pending.id,date:ycKstDateStamp(),count:pending.attachments.length
+    }];
+  }
+  return next;
 }
 async function ycRemoveExpiredCalendarEvents(){
   if(ycCalendarAutoDeleteBusy)return;
@@ -3035,38 +3103,49 @@ async function ycRemoveExpiredCalendarEvents(){
   let changed=false,hadError=false;
   try{
     for(const snapshot of due){
-      const current=events.find(item=>item.id===snapshot.id);
-      if(!current||current.autoDeleteAt!==snapshot.autoDeleteAt||ycCalendarAutoDeleteAt(current)>Date.now())continue;
+      let current=events.find(item=>item.id===snapshot.id);
+      if(!current||!ycPendingImageCleanup(current)&&ycCalendarAutoDeleteAt(current)>Date.now())continue;
       try{
-        let removedAttachments=current.attachments||[];
-        if(window.JariCloud?.isOnline?.()){
-          // Atomic conditional DELETE: a second device may have unchecked this item.
-          const result=await window.JariCloud.deleteExpiredCalendar(snapshot.id,snapshot.autoDeleteAt);
-          if(!result.deleted){
-            const idx=events.findIndex(item=>item.id===snapshot.id);
-            if(idx>=0){
-              if(result.record&&validEvent(result.record))events.splice(idx,1,result.record);
-              else events.splice(idx,1);
-              changed=true;
-            }
-            continue;
+        if(!ycPendingImageCleanup(current)){
+          if(window.JariCloud?.isOnline?.()){
+            // Conditional UPDATE protects a completion that another device canceled.
+            const stage=await window.JariCloud.stageExpiredCalendarImages(
+              snapshot.id,current.autoDeleteAt,current.updatedAt);
+            if(stage.record){changed=ycSetCleanedCalendarRecord(snapshot.id,stage.record)||changed;}
+            else if(!stage.staged){changed=ycSetCleanedCalendarRecord(snapshot.id,null)||changed;}
+            if(!stage.staged)continue;
+            current=stage.record;
+          }else{
+            current=ycLocalStageImageCleanup(current);
+            changed=ycSetCleanedCalendarRecord(snapshot.id,current)||changed;
+            store();
           }
-          removedAttachments=result.attachments;
         }
-        const idx=events.findIndex(item=>item.id===snapshot.id);
-        if(idx>=0){events.splice(idx,1);changed=true;}
-        if(ycInlineEventDraft?.id===snapshot.id)ycCloseInlineEvent(false);
-        if(activeDetailEventId===snapshot.id){activeDetailEventId='';$('eventDetailModal')?.close?.();}
-        if(!window.JariCloud?.isOnline?.())store();
-        // Remove every file referenced by the deleted row, not merely its preview.
-        for(const attachment of removedAttachments){
-          try{await window.JariAttachments?.remove(attachment);}catch(error){
-            console.warn('자동 삭제된 일정의 이미지 정리에 실패했습니다.',error);
-          }
+        const pending=ycPendingImageCleanup(current);
+        if(!pending)continue; // No pictures: keep event, clear deadline, no deletion log.
+        // Remove the actual Storage files. Failed removals leave a durable retry marker.
+        if(typeof window.JariAttachments?.remove!=='function')
+          throw new Error('이미지 삭제 기능을 불러오지 못했습니다.');
+        for(const attachment of pending.attachments){
+          if(window.JariCloud?.isConfigured?.()&&!window.JariCloud?.isOnline?.())
+            throw new Error('클라우드 연결이 끊겨 이미지 정리를 잠시 중단했습니다.');
+          await window.JariAttachments.remove(attachment);
+        }
+        if(window.JariCloud?.isConfigured?.()&&!window.JariCloud?.isOnline?.())
+          throw new Error('클라우드 연결이 끊겨 이미지 정리 기록을 보류합니다.');
+        if(window.JariCloud?.isOnline?.()){
+          const finish=await window.JariCloud.finishExpiredCalendarImages(snapshot.id,pending.id);
+          if(finish.record){changed=ycSetCleanedCalendarRecord(snapshot.id,finish.record)||changed;}
+          else if(finish.finished){changed=ycSetCleanedCalendarRecord(snapshot.id,null)||changed;}
+          if(!finish.finished)hadError=true;
+        }else{
+          const finished=ycLocalFinishImageCleanup(current,pending);
+          changed=ycSetCleanedCalendarRecord(snapshot.id,finished)||changed;
+          store();
         }
       }catch(error){
         hadError=true;
-        console.warn('완료일로부터 3일이 지난 일정 삭제 실패; 재시도합니다.',error);
+        console.warn('완료 일정의 첨부 이미지 정리에 실패했습니다. 다음에 재시도합니다.',error);
       }
     }
     if(changed)render();
@@ -3075,8 +3154,7 @@ async function ycRemoveExpiredCalendarEvents(){
     ycScheduleCalendarAutoDelete(hadError?60_000:null);
   }
 }
-// Sleeping browsers resume cleanup on return. If the site was closed entirely,
-// deletion runs upon the next authenticated load (not in a closed browser).
+// No server-side scheduler: closed browsers resume cleanup at next authenticated visit.
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)void ycRemoveExpiredCalendarEvents();});
 window.addEventListener('focus',()=>{void ycRemoveExpiredCalendarEvents();});
 
@@ -3377,7 +3455,7 @@ function ycInlineEventHtml(item){
       <div class="yc-inline-readonly-label">일정 제목</div>
       <div class="yc-inline-readonly-value">${escapeHtml(item.title||'제목 없음')}</div>
       <div class="yc-inline-readonly-label">세부 내용</div>
-      <div class="yc-inline-readonly-note ${item.note?'':'is-empty'}">${escapeHtml(item.note||'등록된 세부 내용이 없습니다.')}</div>
+      <div class="yc-inline-readonly-note ${item.note||ycImageCleanupLogItems(item).length?'':'is-empty'}">${item.note?`<div>${escapeHtml(item.note)}</div>`:ycImageCleanupLogItems(item).length?'':'등록된 세부 내용이 없습니다.'}${ycImageCleanupLogsHtml(item)}</div>
       ${savedImages?`<div class="yc-inline-readonly-images" aria-label="첨부 이미지">${savedImages}</div>`:''}
     </section>`;
   }
@@ -3386,7 +3464,7 @@ function ycInlineEventHtml(item){
   const dateInfo=draft.start===draft.end?draft.start:`${draft.start} ~ ${draft.end}`;
   return `<form class="yc-inline-calendar-editor ${isFull?'mode-full':'mode-quick'}" id="ycInlineCalendarForm" aria-label="${escapeHtml(item.title||'일정')} ${isFull?'전체':'간편'} 수정">
    <label class="yc-inline-calendar-label">일정 제목<input id="ycInlineEventTitle" class="yc-inline-calendar-title" maxlength="100" required value="${escapeHtml(draft.title)}" placeholder="일정 제목"></label>
-   <label class="yc-inline-calendar-label">세부 내용<textarea id="ycInlineEventNote" class="yc-inline-calendar-note" maxlength="3000" rows="4" placeholder="${isFull?'세부 내용을 입력하세요... (이미지는 Ctrl+V로 붙여넣기)':'세부 내용을 입력하세요...'}">${escapeHtml(draft.note)}</textarea></label>
+   <label class="yc-inline-calendar-label">세부 내용<textarea id="ycInlineEventNote" class="yc-inline-calendar-note" maxlength="3000" rows="4" placeholder="${isFull?'세부 내용을 입력하세요... (이미지는 Ctrl+V로 붙여넣기)':'세부 내용을 입력하세요...'}">${escapeHtml(draft.note)}</textarea></label>${ycImageCleanupLogsHtml(item)}
    ${isFull?`<div class="yc-inline-calendar-tools"><label class="yc-inline-file-pick">📎 이미지 첨부<input id="ycInlineImageFiles" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden></label><span class="yc-inline-paste-hint">이미지는 Ctrl+V로 붙여넣을 수 있습니다.</span></div>
    <div class="yc-inline-image-grid" id="ycInlineImageGrid">${images}</div>
    <details class="yc-inline-date-details" id="ycInlineDates" ${draft.datesOpen?'open':''}><summary>📅 ${escapeHtml(dateInfo)} · 날짜 변경</summary><div class="yc-inline-date-row"><label>시작일<input type="date" id="ycInlineStart" value="${escapeHtml(draft.start)}" required></label><label>종료일<input type="date" id="ycInlineEnd" value="${escapeHtml(draft.end)}" required></label></div></details>`:''}
@@ -3586,13 +3664,13 @@ function renderDayDetails(){
    if(kind==='calendar'){
      const idx=events.findIndex(item=>item.id===id);if(idx<0)return;
      const record={...events[idx]};const days=new Set(record.completedDates||[]);
+     const firstCompletion=complete&&!days.size&&!ycPendingImageCleanup(record);
      complete?days.add(selectedDate):days.delete(selectedDate);
      record.completedDates=[...days];
-     if(complete){
-       // First completion sets the deadline; other checked days do not extend it.
-       if(!Number.isFinite(Date.parse(record.autoDeleteAt)))
-         record.autoDeleteAt=ycCalendarAutoDeleteDeadline();
-     }else if(!days.size){
+     if(firstCompletion){
+       // Schedule exactly once per completion cycle; don't restart after cleanup.
+       record.autoDeleteAt=ycCalendarAutoDeleteDeadline();
+     }else if(!complete&&!days.size){
        // Unchecking every completed date cancels pending auto deletion.
        delete record.autoDeleteAt;
      }
@@ -3668,7 +3746,7 @@ function initModal(){
 }
 function openNewEvent(date=todayStr){
  if(ycInlineEventDraft)ycCloseInlineEvent(false);
- $('eventForm').reset();$('eventId').value='';$('modalTitle').textContent='새 일정 등록';$('deleteEvent').hidden=true;$('formError').hidden=true;
+ $('eventForm').reset();$('eventNoteCleanupLogs').replaceChildren();$('eventId').value='';$('modalTitle').textContent='새 일정 등록';$('deleteEvent').hidden=true;$('formError').hidden=true;
  $('eventStart').value=date;$('eventEnd').value=date;
  eventPriorityTimes={chief:0,director:0};resetEventImageDraft();renderEventImages();
  $('eventModal').showModal();$('eventTitle').focus();
@@ -3678,6 +3756,7 @@ function editEvent(id){
  const event=events.find(e=>e.id===id);if(!event)return;
  $('eventForm').reset();$('eventId').value=event.id;$('modalTitle').textContent='일정 수정';$('deleteEvent').hidden=false;$('formError').hidden=true;
  $('eventTitle').value=event.title||'';$('eventNote').value=event.note||'';$('eventStart').value=event.start;$('eventEnd').value=event.end;
+ $('eventNoteCleanupLogs').innerHTML=ycImageCleanupLogsHtml(event);
  $('eventChief').checked=Boolean(event.chief);$('eventDirector').checked=Boolean(event.director);
  eventPriorityTimes={chief:Number(event.chiefCheckedAt||0),director:Number(event.directorCheckedAt||0)};
  resetEventImageDraft();keptEventImages=[...event.attachments||[]];renderEventImages();
@@ -3689,7 +3768,7 @@ function openEvent(id){
  $('eventDetailTitle').textContent=eventDisplayTitle(event);
  $('eventDetailPriority').innerHTML=[event.chief?'<span class="event-badge chief">「본부장」</span>':'',event.director?'<span class="event-badge director">「행정과장」</span>':''].join('');
  $('eventDetailDates').textContent=`📅 ${formatEventPeriod(event)}`;
- $('eventDetailNote').textContent=event.note||'등록된 세부 내용이 없습니다.';
+ $('eventDetailNote').innerHTML=`${event.note?`<div>${escapeHtml(event.note)}</div>`:ycImageCleanupLogItems(event).length?'':'등록된 세부 내용이 없습니다.'}${ycImageCleanupLogsHtml(event)}`;
  const imgs=$('eventDetailImages');imgs.replaceChildren();
  const as=event.attachments||[];
  if(!as.length){imgs.innerHTML='<span class="event-no-images">첨부된 사진이 없습니다.</span>';}
@@ -7070,7 +7149,7 @@ injectDialogs();window.JariBudget={render,presets,totals,normalizeDate,showBoard
     window.JariWorkspace.setCloudRows(all);
     // Keep pre-cloud local data until the owner explicitly chooses to import it.
     loaded=true;void window.JariWorkspace.cleanupOrphanGuideRecords?.();render();
-    // A closed browser cannot run timers: purge due records after the next login.
+    // A closed browser cannot run timers: clean expired images on the next login.
     void ycRemoveExpiredCalendarEvents();
     $('authOverlay').hidden=true;$('logoutButton').hidden=false;
     display('☁ Supabase 동기화');
@@ -7160,26 +7239,67 @@ injectDialogs();window.JariBudget={render,presets,totals,normalizeDate,showBoard
     if(error)throw error;
     display('☁ 동기화 완료');
   }
-  // v113: only remove an expired calendar entry if its deadline is still the
-  // same on the server. Another device may have unchecked and canceled it.
-  async function deleteExpiredCalendar(id,expectedDeadline){
-    if(!active())throw Error('자동 삭제 시 로그인이 필요합니다.');
-    await writeQueue; // preserve write order with the completion checkbox save.
-    if(!active())throw Error('계정이 변경되어 삭제를 중단했습니다.');
-    const {data,error}=await client.from('personal_entries').delete()
-      .eq('id',id).eq('user_id',user.id).eq('kind','calendar')
-      .eq('data->>autoDeleteAt',expectedDeadline)
-      .select('data');
+  // v115: never DELETE an event because its completion image deadline passed.
+  // Stage 1 atomically detaches attachments, keeping title/note/checked days.
+  async function readCalendarCleanupRecord(id){
+    const {data,error}=await client.from('personal_entries').select('id,kind,data')
+      .eq('user_id',user.id).eq('id',id).maybeSingle();
     if(error)throw error;
-    if(data?.length){
-      display('☁ 완료 일정 자동 정리');
-      return {deleted:true,attachments:data[0].data?.attachments||[]};
+    return data?.kind==='calendar'?{...data.data,id:data.id}:null;
+  }
+  async function stageExpiredCalendarImages(id,expectedDeadline,expectedUpdatedAt){
+    if(!active())throw Error('이미지 자동 정리에 로그인이 필요합니다.');
+    await writeQueue;
+    if(!active())throw Error('계정이 변경되어 이미지 정리를 중단했습니다.');
+    const original=await readCalendarCleanupRecord(id);
+    if(!original)return {staged:false,record:null};
+    if(ycPendingImageCleanup(original))return {staged:true,record:original};
+    if(original.autoDeleteAt!==expectedDeadline||
+       original.updatedAt!==expectedUpdatedAt||
+       !Array.isArray(original.completedDates)||!original.completedDates.length||
+       Date.parse(original.autoDeleteAt)>Date.now()){
+      return {staged:false,record:original};
     }
-    // Conditional delete was skipped: reconcile instead of deleting a newer edit.
-    const {data:latest,error:readError}=await client.from('personal_entries')
-      .select('id,kind,data').eq('id',id).eq('user_id',user.id).maybeSingle();
-    if(readError)throw readError;
-    return {deleted:false,record:latest?.kind==='calendar'?{...latest.data,id:latest.id}:null};
+    const attached=Array.isArray(original.attachments)?[...original.attachments]:[];
+    const staged={...original,attachments:[],updatedAt:new Date().toISOString()};
+    delete staged.autoDeleteAt;
+    if(attached.length){
+      staged.autoImageCleanupPending={id:`cleanup-${id}-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+        attachments:attached};
+    }
+    let query=client.from('personal_entries').update({data:staged,updated_at:staged.updatedAt})
+      .eq('user_id',user.id).eq('id',id).eq('kind','calendar')
+      .eq('data->>autoDeleteAt',expectedDeadline);
+    query=expectedUpdatedAt==null?query.is('data->>updatedAt',null):query.eq('data->>updatedAt',expectedUpdatedAt);
+    const {data,error}=await query.select('data');
+    if(error)throw error;
+    if(!data?.length)return {staged:false,record:await readCalendarCleanupRecord(id)};
+    display('☁ 첨부 이미지 자동 정리 중');
+    return {staged:true,record:{...data[0].data,id}};
+  }
+  // Stage 2: only after Storage removal succeeded, append exactly one audit line.
+  async function finishExpiredCalendarImages(id,pendingId){
+    if(!active())throw Error('이미지 자동 정리를 완료하려면 로그인이 필요합니다.');
+    await writeQueue;
+    if(!active())throw Error('계정이 변경되어 이미지 정리를 중단했습니다.');
+    for(let attempt=0;attempt<3;attempt++){
+      const current=await readCalendarCleanupRecord(id);
+      if(!current)return {finished:true,record:null};
+      const pending=ycPendingImageCleanup(current);
+      if(!pending)return {finished:true,record:current};
+      if(pending.id!==pendingId)return {finished:false,record:current};
+      const finished={...current,updatedAt:new Date().toISOString()};
+      finished.imageDeletionLogs=[...ycImageCleanupLogItems(current),{
+        id:pending.id,date:ycKstDateStamp(),count:pending.attachments.length}];
+      delete finished.autoImageCleanupPending;
+      let query=client.from('personal_entries').update({data:finished,updated_at:finished.updatedAt})
+        .eq('user_id',user.id).eq('id',id).eq('kind','calendar');
+      query=current.updatedAt==null?query.is('data->>updatedAt',null):query.eq('data->>updatedAt',current.updatedAt);
+      const {data,error}=await query.select('data');
+      if(error)throw error;
+      if(data?.length){display('☁ 이미지 자동 정리 완료');return {finished:true,record:{...data[0].data,id}};}
+    }
+    return {finished:false,record:await readCalendarCleanupRecord(id)};
   }
   // v46: await pending writes, then cascade-delete guide rows before removing
   // attachment objects. The UI commits the local change only after DB success.
@@ -7308,7 +7428,7 @@ injectDialogs();window.JariBudget={render,presets,totals,normalizeDate,showBoard
     finally{importBusy=false;button.disabled=false;updateLocalImportButton();}
   }
   $('cloudImportButton').addEventListener('click',importLocalRecords);
-  window.JariCloud={isConfigured:()=>configured,isOnline:active,replaceAll,deleteGuideRecords,deleteExpiredCalendar,uploadAttachment,signedAttachmentUrl,invalidateSignedAttachmentUrl,removeAttachment};
+  window.JariCloud={isConfigured:()=>configured,isOnline:active,replaceAll,deleteGuideRecords,stageExpiredCalendarImages,finishExpiredCalendarImages,uploadAttachment,signedAttachmentUrl,invalidateSignedAttachmentUrl,removeAttachment};
   window.JariAccount={hasUsername:()=>Boolean(signedInUsername),changePassword:changeAccountPassword};
   // Always show the account gate first; no authenticated content is displayed until loadRows succeeds.
   $('authOverlay').hidden=false;
@@ -7848,6 +7968,45 @@ injectDialogs();window.JariBudget={render,presets,totals,normalizeDate,showBoard
    }catch(err){if(activeUsername==='admin')console.warn('계정 관리 설정 미완료:',normalError(err));}
  });
  window.addEventListener('ycallender:account-signed-out',()=>{epoch++;admin=false;openButton.hidden=true;sb=null;account=null;activeUsername='';if(modal.open)modal.close();if(resetModal.open)resetModal.close();if(deleteModal.open)deleteModal.close();activeDelete=null;});
+})();
+</script>
+
+<!-- v114: 예산 상세 화면 전용 '맨 위로' 버튼. 기존 업무 및 저장 데이터에는 영향 없음. -->
+<button id="ycBudgetScrollTop" class="yc-budget-scroll-top" type="button" aria-label="페이지 맨 위로 이동" title="맨 위로 이동" tabindex="-1">
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V7M7 12l5-5 5 5M5 4h14"/></svg>
+</button>
+<script>
+(() => {
+  'use strict';
+  const button = document.getElementById('ycBudgetScrollTop');
+  const panel = document.getElementById('workspacePanel');
+  const items = document.getElementById('moduleItems');
+  if (!button || !panel || !items) return;
+  let frame = 0;
+  function update() {
+    frame = 0;
+    const budgetDetailOpen = !panel.hidden && panel.classList.contains('budget-mode') &&
+      Boolean(items.querySelector('.budget-detail-view'));
+    const scrolled = (window.scrollY || document.scrollingElement?.scrollTop || 0) > 260;
+    const visible = budgetDetailOpen && scrolled;
+    button.classList.toggle('is-visible', visible);
+    button.tabIndex = visible ? 0 : -1;
+    button.setAttribute('aria-hidden', visible ? 'false' : 'true');
+  }
+  function scheduleUpdate() {
+    if (!frame) frame = window.requestAnimationFrame(update);
+  }
+  button.addEventListener('click', () => {
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    window.scrollTo({top:0,behavior:reduceMotion?'auto':'smooth'});
+  });
+  window.addEventListener('scroll', scheduleUpdate, {passive:true});
+  window.addEventListener('resize', scheduleUpdate, {passive:true});
+  window.addEventListener('pageshow', scheduleUpdate);
+  // 예산 상세 화면 열기/닫기와 메뉴 전환 시 상태를 즉시 반영합니다.
+  new MutationObserver(scheduleUpdate).observe(items,{childList:true});
+  new MutationObserver(scheduleUpdate).observe(panel,{attributes:true,attributeFilter:['hidden','class']});
+  scheduleUpdate();
 })();
 </script>
 </body>
