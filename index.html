@@ -2647,9 +2647,12 @@ body.calendar-focused .yc-inline-event-row.is-open:has(.yc-inline-readonly) .yc-
   transition:opacity .2s ease,transform .2s ease,visibility .2s ease,background .15s ease;
 }
 .yc-budget-scroll-top.is-visible{opacity:1;visibility:visible;pointer-events:auto;transform:translateY(0)}
+/* v117: 맨 아래로 버튼은 맨 위로 버튼과 동일한 오른쪽 하단 위치에서 교대 표시합니다. */
+.yc-budget-scroll-bottom{top:auto;bottom:26px;transform:translateY(10px)}
+.yc-budget-scroll-bottom.is-visible{transform:translateY(0)}
 .yc-budget-scroll-top:hover{background:#f1f6fe;color:#2b70c3;border-color:#bcd3ee}
 .yc-budget-scroll-top svg{width:21px;height:21px;display:block}
-@media(max-width:760px){.yc-budget-scroll-top{right:16px;bottom:20px;width:43px;height:43px}}
+@media(max-width:760px){.yc-budget-scroll-top{right:16px;bottom:20px;width:43px;height:43px}.yc-budget-scroll-bottom{top:auto;bottom:20px}}
 @media print{.yc-budget-scroll-top{display:none!important}}
 @media(prefers-reduced-motion:reduce){.yc-budget-scroll-top{transition:none}}
 </style>
@@ -7971,6 +7974,10 @@ injectDialogs();window.JariBudget={render,presets,totals,normalizeDate,showBoard
 })();
 </script>
 
+<!-- v117: 예산 상세 페이지 오른쪽 하단에서 맨 위로 버튼과 교대로 맨 아래로 버튼 표시 -->
+<button id="ycBudgetScrollBottom" class="yc-budget-scroll-top yc-budget-scroll-bottom" type="button" aria-label="페이지 맨 아래로 이동" title="맨 아래로 이동" tabindex="-1" aria-hidden="true">
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v12M7 12l5 5 5-5M5 20h14"/></svg>
+</button>
 <!-- v114: 예산 상세 화면 전용 '맨 위로' 버튼. 기존 업무 및 저장 데이터에는 영향 없음. -->
 <button id="ycBudgetScrollTop" class="yc-budget-scroll-top" type="button" aria-label="페이지 맨 위로 이동" title="맨 위로 이동" tabindex="-1">
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V7M7 12l5-5 5 5M5 4h14"/></svg>
@@ -7979,9 +7986,10 @@ injectDialogs();window.JariBudget={render,presets,totals,normalizeDate,showBoard
 (() => {
   'use strict';
   const button = document.getElementById('ycBudgetScrollTop');
+  const bottomButton = document.getElementById('ycBudgetScrollBottom');
   const panel = document.getElementById('workspacePanel');
   const items = document.getElementById('moduleItems');
-  if (!button || !panel || !items) return;
+  if (!button || !bottomButton || !panel || !items) return;
   let frame = 0;
   function update() {
     frame = 0;
@@ -7989,16 +7997,29 @@ injectDialogs();window.JariBudget={render,presets,totals,normalizeDate,showBoard
       Boolean(items.querySelector('.budget-detail-view'));
     const scrolled = (window.scrollY || document.scrollingElement?.scrollTop || 0) > 260;
     const visible = budgetDetailOpen && scrolled;
+    // 내용이 길어 실제로 스크롤할 수 있는 예산 상세 화면에서만 아래 이동 버튼을 표시합니다.
+    const doc = document.scrollingElement || document.documentElement;
+    const maxScroll = Math.max(doc.scrollHeight, document.body.scrollHeight) - window.innerHeight;
+    const bottomVisible = budgetDetailOpen && !visible && maxScroll > 24;
     button.classList.toggle('is-visible', visible);
     button.tabIndex = visible ? 0 : -1;
     button.setAttribute('aria-hidden', visible ? 'false' : 'true');
+    bottomButton.classList.toggle('is-visible', bottomVisible);
+    bottomButton.tabIndex = bottomVisible ? 0 : -1;
+    bottomButton.setAttribute('aria-hidden', bottomVisible ? 'false' : 'true');
   }
   function scheduleUpdate() {
     if (!frame) frame = window.requestAnimationFrame(update);
   }
+  function scrollBehavior() {
+    return window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
+  }
   button.addEventListener('click', () => {
-    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    window.scrollTo({top:0,behavior:reduceMotion?'auto':'smooth'});
+    window.scrollTo({top:0,behavior:scrollBehavior()});
+  });
+  bottomButton.addEventListener('click', () => {
+    const doc = document.scrollingElement || document.documentElement;
+    window.scrollTo({top:Math.max(doc.scrollHeight, document.body.scrollHeight),behavior:scrollBehavior()});
   });
   window.addEventListener('scroll', scheduleUpdate, {passive:true});
   window.addEventListener('resize', scheduleUpdate, {passive:true});
