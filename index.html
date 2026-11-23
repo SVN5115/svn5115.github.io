@@ -3509,6 +3509,25 @@ function ycBindInlineEvent(){
     const input=$(id);
     input?.addEventListener('input',()=>{draft[key]=input.value;});
   }
+  // v118: when the start date moves past the end date, follow it automatically.
+  // Keep both the displayed date and the in-progress draft in sync.
+  const ycStartInput=$('ycInlineStart');
+  const ycEndInput=$('ycInlineEnd');
+  if(ycStartInput&&ycEndInput){
+    const ycSyncEndToStart=()=>{
+      const start=ycStartInput.value;
+      if(!start)return;
+      draft.start=start;
+      ycEndInput.min=start;
+      if(!ycEndInput.value||ycEndInput.value<start){
+        ycEndInput.value=start;
+        draft.end=start;
+      }
+    };
+    ycStartInput.addEventListener('input',ycSyncEndToStart);
+    ycStartInput.addEventListener('change',ycSyncEndToStart);
+    ycSyncEndToStart();
+  }
   for(const [key,id,clock] of [['chief','ycInlineChief','chiefAt'],['director','ycInlineDirector','directorAt']]){
     $(id)?.addEventListener('change',e=>{draft[key]=e.target.checked;draft[clock]=e.target.checked?priorityStamp():0;});
   }
@@ -3729,7 +3748,9 @@ function appendEventImages(files){
 }
 function initModal(){
  document.querySelectorAll('[data-close]').forEach(b=>b.addEventListener('click',()=>b.closest('dialog').close()));
- $('eventStart').addEventListener('change',()=>{if($('eventEnd').value<$('eventStart').value)$('eventEnd').value=$('eventStart').value;});
+ const ycSyncModalEnd=()=>{const start=$('eventStart').value,end=$('eventEnd');if(!start)return;end.min=start;if(!end.value||end.value<start)end.value=start;};
+ $('eventStart').addEventListener('input',ycSyncModalEnd);
+ $('eventStart').addEventListener('change',ycSyncModalEnd);
  $('eventForm').addEventListener('submit',saveEvent);
  $('deleteEvent').addEventListener('click',deleteCurrentEvent);
  $('eventImageFiles').addEventListener('change',e=>{appendEventImages(e.target.files);e.target.value='';});
@@ -3750,7 +3771,7 @@ function initModal(){
 function openNewEvent(date=todayStr){
  if(ycInlineEventDraft)ycCloseInlineEvent(false);
  $('eventForm').reset();$('eventNoteCleanupLogs').replaceChildren();$('eventId').value='';$('modalTitle').textContent='새 일정 등록';$('deleteEvent').hidden=true;$('formError').hidden=true;
- $('eventStart').value=date;$('eventEnd').value=date;
+ $('eventStart').value=date;$('eventEnd').value=date;$('eventEnd').min=date;
  eventPriorityTimes={chief:0,director:0};resetEventImageDraft();renderEventImages();
  $('eventModal').showModal();$('eventTitle').focus();
 }
@@ -3758,7 +3779,7 @@ function editEvent(id){
  if(ycInlineEventDraft)ycCloseInlineEvent(false);
  const event=events.find(e=>e.id===id);if(!event)return;
  $('eventForm').reset();$('eventId').value=event.id;$('modalTitle').textContent='일정 수정';$('deleteEvent').hidden=false;$('formError').hidden=true;
- $('eventTitle').value=event.title||'';$('eventNote').value=event.note||'';$('eventStart').value=event.start;$('eventEnd').value=event.end;
+ $('eventTitle').value=event.title||'';$('eventNote').value=event.note||'';$('eventStart').value=event.start;$('eventEnd').value=event.end;$('eventEnd').min=event.start;
  $('eventNoteCleanupLogs').innerHTML=ycImageCleanupLogsHtml(event);
  $('eventChief').checked=Boolean(event.chief);$('eventDirector').checked=Boolean(event.director);
  eventPriorityTimes={chief:Number(event.chiefCheckedAt||0),director:Number(event.directorCheckedAt||0)};
