@@ -2656,6 +2656,11 @@ body.calendar-focused .yc-inline-event-row.is-open:has(.yc-inline-readonly) .yc-
 @media print{.yc-budget-scroll-top{display:none!important}}
 @media(prefers-reduced-motion:reduce){.yc-budget-scroll-top{transition:none}}
 </style>
+<style id="ycalender-v119-memo-readonly">
+/* MEMO text may be selected or copied; card clicks do not start editing. */
+.memo-readonly .module-card-main {cursor:default;user-select:text;-webkit-user-select:text;}
+.memo-readonly .module-card-main h3,.memo-readonly .module-card-main p {user-select:text;-webkit-user-select:text;}
+</style>
 </head>
 <body class="calendar-focused">
   <div class="shell">
@@ -4402,7 +4407,15 @@ init();
     if(!list.length && !(inlineDraft && inlineDraft.kind===current)){root.innerHTML=`<div class="module-empty"><strong>등록된 항목이 없습니다</strong><span>오른쪽 위 '새 항목 추가' 버튼으로 시작해 보세요.</span></div>`;return;}
     if(current==='credential'){renderCredentialTable(list,root);return;}
     if(current==='contact'){renderContactTable(list,root);return;}
-    root.innerHTML=list.map(it=>`<article class="module-card"><button type="button" class="module-card-main" data-open="${esc(it.id)}"><h3>${esc(itemTitle(it))}</h3>${it.body?`<p>${esc(it.body).slice(0,280)}</p>`:''}<small>${esc(desc(it))}</small></button><div class="module-card-actions"><button type="button" data-open="${esc(it.id)}">수정</button>${it.kind==='credential'?`<button type="button" data-password-manage="${esc(it.id)}">${it.storedPassword!==undefined?'비밀번호 변경':it.secret?'기존 비밀번호 이전':'비밀번호 등록'}</button>${it.storedPassword!==undefined?`<button type="button" data-reveal="${esc(it.id)}">비밀번호 보기</button>`:''}`:''}${(it.attachments||[]).length?`<button type="button" data-images="${esc(it.id)}">첨부 ${it.attachments.length}개</button>`:''}</div></article>`).join('');
+    // v119: MEMO cards display selectable, read-only text. Only the explicit 수정 button opens the editor.
+    root.innerHTML=list.map(it=>{
+      const memoReadOnly=it.kind==='memo';
+      const cardText=`<h3>${esc(itemTitle(it))}</h3>${it.body?`<p>${esc(it.body).slice(0,280)}</p>`:''}<small>${esc(desc(it))}</small>`;
+      const cardMain=memoReadOnly
+        ?`<div class="module-card-main">${cardText}</div>`
+        :`<button type="button" class="module-card-main" data-open="${esc(it.id)}">${cardText}</button>`;
+      return `<article class="module-card${memoReadOnly?' memo-readonly':''}">${cardMain}<div class="module-card-actions"><button type="button" data-open="${esc(it.id)}">수정</button>${it.kind==='credential'?`<button type="button" data-password-manage="${esc(it.id)}">${it.storedPassword!==undefined?'비밀번호 변경':it.secret?'기존 비밀번호 이전':'비밀번호 등록'}</button>${it.storedPassword!==undefined?`<button type="button" data-reveal="${esc(it.id)}">비밀번호 보기</button>`:''}`:''}${(it.attachments||[]).length?`<button type="button" data-images="${esc(it.id)}">첨부 ${it.attachments.length}개</button>`:''}</div></article>`;
+    }).join('');
     root.querySelectorAll('[data-open]').forEach(b=>b.addEventListener('click',()=>openForm(b.dataset.open)));
     root.querySelectorAll('[data-reveal]').forEach(b=>b.addEventListener('click',()=>showStoredPassword(b.dataset.reveal)));
     root.querySelectorAll('[data-password-manage]').forEach(b=>b.addEventListener('click',()=>openPasswordManager(b.dataset.passwordManage)));
